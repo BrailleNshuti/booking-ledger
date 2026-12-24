@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.log
+.env
+.env.*
+seed.generated.sql
+test-evidence/
+.DS_Store
+Thumbs.db

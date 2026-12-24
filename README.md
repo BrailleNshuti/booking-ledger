@@ -53,6 +53,8 @@ python tools/generate_seed.py > seed.generated.sql
 
 Compare with `sql/seed.sql` ignoring platform line endings. On older Windows PowerShell, redirection can write UTF-16; use Python subprocess with byte output or an equivalent UTF-8 shell instead.
 
+The repository includes a lightweight SQLite CI workflow for Linux and Windows (core, optional safeguards, mutation checks and bounded adversarial regressions). The server-engine suites remain explicit local verification commands, not hosted CI coverage.
+
 ## Repository layout
 
 - `sql/schema.sql`: 24-table relational schema.
@@ -61,6 +63,11 @@ Compare with `sql/seed.sql` ignoring platform line endings. On older Windows Pow
 - `sql/tests*.sql`: positive/negative data checks and time predicates.
 - `sql/optional/`: dialect-specific safeguards, setup and rejection checks.
 - `tools/`: reproducible seed generation, native tests, mutation probes and view comparison.
+
+## Reporting and time semantics
+
+- **Reports require valid input.** Reporting views assume valid committed booking, accounting and claim data. The seeded checks and supported write protocol are not a generic live-data auditor: invalid data can produce occupancy above 100% (T23 detects missing active claims for non-cancelled bookings).
+- **Inventory dates and UTC events are different.** Check-in through the night before checkout are reserved nights. The suite compares the calendar part of UTC arrival to check-in, checks arrival at or after booking, enforces departure after arrival, and tests payout eligibility from the recorded UTC arrival. Property time zones, checkout hours and late-arrival grace are not modeled. An arrival recorded after the reserved date range can pass the checks; no complete stay-time validation is claimed.
 
 ## Limits
 

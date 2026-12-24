@@ -3,6 +3,9 @@
 -- Project: Booking Ledger (educational prototype)
 -- Load after schema.sql and seed.sql. Portable: PostgreSQL, MySQL 8,
 -- MariaDB, SQLite. Requirement R16.
+-- Reports assume valid committed booking, accounting and night-claim data.
+-- The views do not validate or repair invalid input; T23 detects missing
+-- active claims for completed stays, which can otherwise distort occupancy.
 --
 -- Reconciliation rule (why the numbers cannot be inflated by joins):
 --   All lines of one ledger event sum to zero by design, so a total of

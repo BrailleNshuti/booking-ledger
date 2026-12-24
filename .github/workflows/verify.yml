@@ -1,0 +1,33 @@
+name: SQLite verification
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sqlite:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Portable core
+        run: python tools/run_tests.py sqlite --db ci-core.sqlite
+      - name: Optional safeguards
+        run: python tools/run_tests.py sqlite --extras --db ci-extras.sqlite
+      - name: Mutation checks
+        run: python tools/mutation_check.py
+      - name: Bounded adversarial regressions
+        run: python tools/regression_check.py sqlite --db ci-regression.sqlite

@@ -138,6 +138,10 @@ def run_cases(eng,folder,kind,old,extended):
       ('weekly_mutation',True,"UPDATE booked_night SET plan_id=2 WHERE booking_id=1 AND stay_date='2026-03-17';",'T86'),
       ('booked_after_charge',True,"UPDATE booking SET booked_at='2026-03-30 10:00:00' WHERE booking_id=7;",'T87'),
       ('arrival_before_booked',True,"UPDATE booking SET arrival_at='2025-01-01 10:00:00' WHERE booking_id=7;",'T87'),
+      # Inventory dates are not local check-out timestamps. Test the defined
+      # chronology, not an invented upper limit or property time-zone rule.
+      ('late_night_within_stay',True,"UPDATE booking SET arrival_at='2026-04-07 23:59:59' WHERE booking_id=4;",None),
+      ('departure_before_arrival',True,"UPDATE booking SET arrival_at='2026-04-07 23:59:59',departure_at='2026-04-07 23:59:58' WHERE booking_id=4;",'REJECT'),
       ('refund_before_charge',True,line(9801,6,'refund','2026-02-10 08:00:00',[(1,-11200),(2,1500),(3,9700)])+pay(9801,6,19,'tok_synthetic_0026',11200,22400),'T87'),
       ('cycle_region_city',True,"UPDATE location SET parent_id=3 WHERE location_id=2;",'T09'),
       ('cycle_two_regions',True,"UPDATE location SET parent_id=5 WHERE location_id=2; UPDATE location SET parent_id=2 WHERE location_id=5;",'T09'),

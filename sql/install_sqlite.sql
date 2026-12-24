@@ -1,6 +1,6 @@
 -- Booking Ledger - install_sqlite.sql (sqlite3 shell script)
 -- Project: Booking Ledger (educational prototype)
--- Usage (run from the 02-Development folder):
+-- Usage (run from the repository root):
 --   sqlite3 booking_ledger.db < sql/install_sqlite.sql
 .bail on
 .read sql/optional/preamble_sqlite.sql

@@ -111,3 +111,28 @@ BEGIN;
 -- @fails
 INSERT OR IGNORE INTO ledger_entry VALUES(1,2,3,-20000);
 ROLLBACK;
+
+-- @test X18 | R11 | fee_schedule | raise:append-only | a used fee revision cannot be changed
+BEGIN;
+-- @fails
+UPDATE fee_schedule SET guest_bps=1300 WHERE schedule_id=21;
+ROLLBACK;
+
+-- @test X19 | R11 | fee_schedule | raise:append-only | fee catalogue is append-only, even for an unused new revision
+BEGIN;
+INSERT INTO fee_schedule VALUES(999,'2027-01-01',1300,400);
+-- @fails
+DELETE FROM fee_schedule WHERE schedule_id=999;
+ROLLBACK;
+
+-- @test X20 | R11 | fee_schedule | raise:append-only: fee_schedule schedule_id already posted | REPLACE cannot rewrite revision key
+BEGIN;
+-- @fails
+REPLACE INTO fee_schedule VALUES(21,'2027-01-01',1300,400);
+ROLLBACK;
+
+-- @test X21 | R11 | fee_schedule | raise:append-only: fee_schedule valid_from already posted | alternate unique date cannot replace a revision
+BEGIN;
+-- @fails
+REPLACE INTO fee_schedule SELECT 999,valid_from,1300,400 FROM fee_schedule WHERE schedule_id=21;
+ROLLBACK;

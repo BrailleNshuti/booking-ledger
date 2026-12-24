@@ -9,32 +9,36 @@ reporting view and mart view row by row (numbers normalised, so 15520,
 import argparse
 import os
 import sys
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import run_tests as rt  # noqa: E402
 
-QUERIES = [
-    ("v_booking_settlement", "SELECT * FROM v_booking_settlement ORDER BY booking_id;"),
-    ("v_host_income", "SELECT * FROM v_host_income ORDER BY host_id;"),
-    ("v_platform_fee_revenue", "SELECT * FROM v_platform_fee_revenue ORDER BY posted_month;"),
-    ("v_refund_reconciliation", "SELECT * FROM v_refund_reconciliation ORDER BY booking_id;"),
-    ("v_occupancy", "SELECT * FROM v_occupancy ORDER BY listing_id, stay_month;"),
-    ("mart_dim_date", "SELECT * FROM mart_dim_date ORDER BY date_key;"),
-    ("mart_dim_listing", "SELECT * FROM mart_dim_listing ORDER BY listing_id;"),
-    ("mart_dim_guest", "SELECT * FROM mart_dim_guest ORDER BY guest_id;"),
-    ("mart_fact_night", "SELECT * FROM mart_fact_night ORDER BY booking_id, date_key;"),
-    ("mart_fact_ledger_line", "SELECT * FROM mart_fact_ledger_line ORDER BY txn_id, line_no;"),
+# (view, explicit ORDER BY, numeric-column indexes). Text/date values stay text.
+VIEWS = [
+    ("v_booking_settlement","booking_id", (0,1,2,4,5,6,7,8,9,10,11,12,13)),
+    ("v_host_income","host_id",(0,2,3,4,5,6,7)),
+    ("v_platform_fee_revenue","posted_month",(1,2,3,4)),
+    ("v_refund_reconciliation","booking_id",(0,1,2,3,4,5,6,7,8,9)),
+    ("v_occupancy","listing_id, stay_month",(0,2,3,4)),
+    ("mart_dim_date","date_key",(4,)),
+    ("mart_dim_listing","listing_id",(0,3,5)),
+    ("mart_dim_guest","guest_id",(0,)),
+    ("mart_fact_night","booking_id, date_key",(0,2,3,4,6,7,8,9,10)),
+    ("mart_fact_ledger_line","txn_id, line_no",(0,1,2,3,4,8)),
 ]
 
-
-def norm(v):
-    try:
-        d = Decimal(v)
-        return str(d.normalize()) if d != 0 else "0"
-    except (InvalidOperation, ValueError):
-        return "" if v in ("NULL", "None") else v
+def norm(v,numeric):
+    if v is None:
+        return None
+    if not numeric:
+        return str(v)
+    # Exact numeric equivalence only for numeric columns; no special NULL text.
+    d=Decimal(str(v))
+    if not d.is_finite():
+        raise ValueError("nonfinite numeric view cell")
+    return str(d.normalize()) if d != 0 else "0"
 
 
 def main():
@@ -57,14 +61,16 @@ def main():
             if not ok:
                 print("%s: load %s failed: %s" % (d, f, err))
                 return 1
-        results[d] = {name: [[norm(c) for c in row] for row in eng.rows(q)] for name, q in QUERIES}
+        results[d] = {name: [[norm(cell,i in numeric) for i,cell in enumerate(row)]
+                             for row in eng.structured_rows(name,order)]
+                     for name,order,numeric in VIEWS}
         print("%-8s %s" % (d, eng.version()))
         if d == "sqlite":
             os.remove(os.path.join(rt.ROOT, a.db + ".db"))
     base = a.dbms[0]
     diffs = 0
     print("\n%-24s %6s  %s" % ("view", "rows", "identical on " + ", ".join(a.dbms)))
-    for name, _ in QUERIES:
+    for name, _, _ in VIEWS:
         same = all(results[d][name] == results[base][name] for d in a.dbms)
         diffs += not same
         print("%-24s %6d  %s" % (name, len(results[base][name]), "yes" if same else "NO"))

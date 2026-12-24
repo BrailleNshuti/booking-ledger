@@ -31,6 +31,12 @@ BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only: UPDATE on payout 
 CREATE TRIGGER trg_payout_no_delete BEFORE DELETE ON payout FOR EACH ROW
 BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only: DELETE on payout is not allowed'; END//
 
+-- Fee schedules are immutable revisions in the optional profile.
+CREATE TRIGGER trg_fee_schedule_no_update BEFORE UPDATE ON fee_schedule FOR EACH ROW
+BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only: UPDATE on fee_schedule is not allowed'; END//
+CREATE TRIGGER trg_fee_schedule_no_delete BEFORE DELETE ON fee_schedule FOR EACH ROW
+BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'append-only: DELETE on fee_schedule is not allowed'; END//
+
 DELIMITER ;
 
 -- Internal transactional counter, maintained only by payment INSERT triggers.
@@ -45,7 +51,8 @@ CREATE TABLE bl_charge_guard (
     CONSTRAINT uq_bl_guard_booking UNIQUE (booking_id),
     CONSTRAINT fk_bl_guard_payment FOREIGN KEY (charge_txn_id, booking_id, charge_cents)
         REFERENCES payment (txn_id, booking_id, amount_cents),
-    CONSTRAINT ck_bl_guard_total CHECK (charge_cents > 0 AND refunded_cents >= 0
+    CONSTRAINT ck_bl_guard_total CHECK (charge_cents BETWEEN 1 AND 2147483647 AND charge_cents=ROUND(charge_cents,0)
+        AND refunded_cents >= 0 AND refunded_cents=ROUND(refunded_cents,0)
         AND refunded_cents <= charge_cents)
 );
 

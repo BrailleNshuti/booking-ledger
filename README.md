@@ -24,6 +24,7 @@ The worked example charges EUR 224 for two EUR 100 nights, pays EUR 194 to the h
 python tools/run_tests.py sqlite --db booking_ledger_demo.db
 python tools/run_tests.py sqlite --extras --db booking_ledger_demo_extras.db
 python tools/mutation_check.py
+python tools/regression_check.py sqlite --db booking_ledger_regression.sqlite --extended
 ```
 
 The optional hardening must be installed after the clean schema and **before** the seed; the runner does this automatically with `--extras`. For PostgreSQL, MySQL or MariaDB, start a disposable local server and install the matching command-line client. Run at repository root; PostgreSQL uses normal connection environment variables; never commit them.
@@ -34,7 +35,17 @@ python tools/run_tests.py mysql --extras --db booking_ledger_demo_my --client "m
 python tools/run_tests.py mariadb --extras --db booking_ledger_demo_ma --client "mariadb -u root"
 ```
 
-The native runner checks 107 assertions (104 core SQL plus 3 engine-specific time checks), rejects 29 core negative fixtures, and verifies that row fingerprints are unchanged after negative tests. The optional profile adds a charge guard and engine-specific negative checks. Actual tested release counts are in [VERIFICATION.md](VERIFICATION.md). To regenerate synthetic seed into a scratch file:
+If using the native installer wrappers instead of the runner, use an empty disposable database and run at the repository root. MariaDB requires its fail-fast source option; never use force mode.
+
+```bash
+mysql -u root booking_ledger_demo_my < sql/install_mysql.sql
+mariadb --abort-source-on-error -u root booking_ledger_demo_ma < sql/install_mysql.sql
+mariadb --abort-source-on-error -u root booking_ledger_demo_ma < sql/test_mysql.sql
+psql -d booking_ledger_demo_pg -f sql/install_postgres.sql
+sqlite3 booking_ledger_demo.db < sql/install_sqlite.sql
+```
+
+The native runner checks 111 assertions (108 core SQL plus 3 engine-specific time checks), rejects 29 portable core negative fixtures plus SQLite-specific integer-domain checks, and verifies unchanged row fingerprints after negative attempts with a lossless row transport and full SHA-256. The optional profile adds charge guards, immutable fee-schedule revisions and engine-specific rejection checks. This is a deterministic seeded validation suite, not a generic live-data auditor. See [VERIFICATION.md](VERIFICATION.md) for actual release-specific counts. To regenerate synthetic seed into a scratch file:
 
 ```bash
 python tools/generate_seed.py > seed.generated.sql
@@ -53,4 +64,4 @@ Compare with `sql/seed.sql` ignoring platform line endings. On older Windows Pow
 
 ## Limits
 
-This is a relational prototype, not a payment system or commercial booking service. The portable core accepts some invalid multi-step writes that the checks then detect. Optional hardening prevents the tested ordinary conflicting mutations and cap violations; it does not prevent administrative/schema changes, disabled constraints or direct guard-table tampering. SQLite requires immediate foreign keys enabled. All staged writes of a failed business operation must be rolled back, not silently retried or skipped. Booking claims protect the claimed listing/night, not every possible application workflow. Actual tested lock-first and transaction isolation scenarios are bounded. The signed 32-bit portable price domain does not make every computed gross charge representable. Separate guest/host reversal labels share one fee-revenue account; their combined amount is verifiable but separate labels are not stored. No safety, grade or production assurance is implied.
+This is a relational prototype, not a payment system or commercial booking service. The portable core accepts some invalid multi-step writes that the checks then detect. Optional hardening prevents the tested ordinary conflicting mutations and cap violations; it does not prevent administrative/schema changes, disabled constraints or direct guard-table tampering. SQLite requires immediate foreign keys enabled. All staged writes of a failed business operation must be rolled back, not silently retried or skipped. Booking claims protect the claimed listing/night, not every possible application workflow. The cooperating writer must begin a READ COMMITTED transaction, lock the booking row (no-op row UPDATE or SELECT ... FOR UPDATE) before reading balances, then write payout/refund/recovery and commit; in SQLite begin an IMMEDIATE transaction before reading. Roll back the complete staged event on any failure. These are bounded tested workflows, not a guarantee of fresh reads in PostgreSQL REPEATABLE READ or universal prevention. Added payout lines, invalid payout shape and historical negative balances are detected by the suite, not sealed against later INSERT. Optional fee revisions are append-only; create a new effective-dated row. The portable core detects incompatible retrospective fee edits rather than preventing all edits. Callers use canonical lower-case emails/stable keys (engine collation differs), never REPLACE on night_claim, and release claims through cancellation. Used pricing grants preserve history; withdrawal workflow is not modeled. SQLite dates/timestamps are checked for canonical storage; malformed keys/text fail the checks, not silently normalized. The signed 32-bit portable price domain does not make every computed gross charge representable. Separate guest/host reversal labels share one fee-revenue account; their combined amount is verifiable but separate labels are not stored. No safety, grade or production assurance is implied.

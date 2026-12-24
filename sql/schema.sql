@@ -173,7 +173,7 @@ CREATE TABLE listing (
     CONSTRAINT fk_listing_location FOREIGN KEY (location_id)
         REFERENCES location (location_id),
     CONSTRAINT ck_listing_unit_kind CHECK (unit_kind IN ('apartment', 'bedroom')),
-    CONSTRAINT ck_listing_capacity CHECK (capacity BETWEEN 1 AND 16),
+    CONSTRAINT ck_listing_capacity CHECK (capacity BETWEEN 1 AND 16 AND capacity=ROUND(capacity,0)),
     CONSTRAINT ck_listing_state CHECK (state IN ('draft', 'published', 'retired')),
     CONSTRAINT ck_listing_title CHECK (title <> '')
 );
@@ -189,7 +189,7 @@ CREATE TABLE listing_photo (
     CONSTRAINT uq_listing_photo_order UNIQUE (listing_id, sort_order),
     CONSTRAINT fk_listing_photo_listing FOREIGN KEY (listing_id)
         REFERENCES listing (listing_id),
-    CONSTRAINT ck_listing_photo_order CHECK (sort_order >= 1)
+    CONSTRAINT ck_listing_photo_order CHECK (sort_order BETWEEN 1 AND 32767 AND sort_order=ROUND(sort_order,0))
 );
 
 -- 9. amenity: reusable facility names such as "Wi-Fi" (R3).
@@ -231,7 +231,7 @@ CREATE TABLE rate_plan (
     min_nights    SMALLINT     NOT NULL,
     CONSTRAINT pk_rate_plan PRIMARY KEY (plan_id),
     CONSTRAINT uq_rate_plan_name UNIQUE (name),
-    CONSTRAINT ck_rate_plan_min_nights CHECK (min_nights BETWEEN 1 AND 90)
+    CONSTRAINT ck_rate_plan_min_nights CHECK (min_nights BETWEEN 1 AND 90 AND min_nights=ROUND(min_nights,0))
 );
 
 -- 13. rate_delegation: TERNARY relationship T2 = app_user x listing x
@@ -271,7 +271,7 @@ CREATE TABLE nightly_offer (
         REFERENCES rate_plan (plan_id),
     CONSTRAINT fk_nightly_offer_grant FOREIGN KEY (delegate_id, listing_id, plan_id)
         REFERENCES rate_delegation (delegate_id, listing_id, plan_id),
-    CONSTRAINT ck_nightly_offer_price CHECK (price_cents BETWEEN 1 AND 2147483647)
+    CONSTRAINT ck_nightly_offer_price CHECK (price_cents BETWEEN 1 AND 2147483647 AND price_cents=ROUND(price_cents,0))
 );
 
 -- 15. fee_schedule: dated platform fee revisions in basis points
@@ -284,8 +284,8 @@ CREATE TABLE fee_schedule (
     host_bps      SMALLINT     NOT NULL,
     CONSTRAINT pk_fee_schedule PRIMARY KEY (schedule_id),
     CONSTRAINT uq_fee_schedule_valid_from UNIQUE (valid_from),
-    CONSTRAINT ck_fee_schedule_guest_bps CHECK (guest_bps BETWEEN 0 AND 10000),
-    CONSTRAINT ck_fee_schedule_host_bps CHECK (host_bps BETWEEN 0 AND 10000)
+    CONSTRAINT ck_fee_schedule_guest_bps CHECK (guest_bps BETWEEN 0 AND 10000 AND guest_bps=ROUND(guest_bps,0)),
+    CONSTRAINT ck_fee_schedule_host_bps CHECK (host_bps BETWEEN 0 AND 10000 AND host_bps=ROUND(host_bps,0))
 );
 
 -- =====================================================================
@@ -317,7 +317,7 @@ CREATE TABLE booking (
     CONSTRAINT fk_booking_schedule FOREIGN KEY (schedule_id)
         REFERENCES fee_schedule (schedule_id),
     CONSTRAINT ck_booking_dates CHECK (check_out > check_in),
-    CONSTRAINT ck_booking_party CHECK (party_size >= 1),
+    CONSTRAINT ck_booking_party CHECK (party_size BETWEEN 1 AND 32767 AND party_size=ROUND(party_size,0)),
     CONSTRAINT ck_booking_state CHECK (state IN ('confirmed', 'cancelled', 'completed')),
     CONSTRAINT ck_booking_departure CHECK
         (departure_at IS NULL OR (arrival_at IS NOT NULL AND departure_at > arrival_at)),
@@ -343,7 +343,7 @@ CREATE TABLE booked_night (
         REFERENCES booking (booking_id, listing_id),
     CONSTRAINT fk_booked_night_offer FOREIGN KEY (listing_id, stay_date, plan_id)
         REFERENCES nightly_offer (listing_id, stay_date, plan_id),
-    CONSTRAINT ck_booked_night_price CHECK (agreed_cents BETWEEN 1 AND 2147483647)
+    CONSTRAINT ck_booked_night_price CHECK (agreed_cents BETWEEN 1 AND 2147483647 AND agreed_cents=ROUND(agreed_cents,0))
 );
 
 -- 18. night_claim: the ACTIVE hold on a listing for one night (R9).
@@ -420,8 +420,8 @@ CREATE TABLE ledger_entry (
         REFERENCES ledger_txn (txn_id),
     CONSTRAINT fk_ledger_entry_account FOREIGN KEY (account_id)
         REFERENCES ledger_account (account_id),
-    CONSTRAINT ck_ledger_entry_line_no CHECK (line_no >= 1),
-    CONSTRAINT ck_ledger_entry_nonzero CHECK (signed_cents <> 0)
+    CONSTRAINT ck_ledger_entry_line_no CHECK (line_no BETWEEN 1 AND 32767 AND line_no=ROUND(line_no,0)),
+    CONSTRAINT ck_ledger_entry_nonzero CHECK (signed_cents BETWEEN -2147483648 AND 2147483647 AND signed_cents <> 0 AND signed_cents=ROUND(signed_cents,0))
 );
 
 -- 22. payment: processor record of a card charge or refund (R11, R13).
@@ -444,10 +444,11 @@ CREATE TABLE payment (
         REFERENCES ledger_txn (txn_id, booking_id),
     CONSTRAINT fk_payment_refunds FOREIGN KEY (charge_txn_id, booking_id, charge_amount_cents)
         REFERENCES payment (txn_id, booking_id, amount_cents),
-    CONSTRAINT ck_payment_amount CHECK (amount_cents > 0),
+    CONSTRAINT ck_payment_amount CHECK (amount_cents BETWEEN 1 AND 2147483647 AND amount_cents=ROUND(amount_cents,0)),
     CONSTRAINT ck_payment_refund_cap CHECK
         ((charge_txn_id IS NULL AND charge_amount_cents IS NULL)
       OR (charge_txn_id IS NOT NULL AND charge_amount_cents IS NOT NULL
+          AND charge_amount_cents BETWEEN 1 AND 2147483647 AND charge_amount_cents=ROUND(charge_amount_cents,0)
           AND amount_cents <= charge_amount_cents))
 );
 
@@ -463,7 +464,7 @@ CREATE TABLE payout (
     CONSTRAINT uq_payout_bank_ref UNIQUE (bank_ref),
     CONSTRAINT fk_payout_txn FOREIGN KEY (txn_id, booking_id)
         REFERENCES ledger_txn (txn_id, booking_id),
-    CONSTRAINT ck_payout_amount CHECK (amount_cents > 0)
+    CONSTRAINT ck_payout_amount CHECK (amount_cents BETWEEN 1 AND 2147483647 AND amount_cents=ROUND(amount_cents,0))
 );
 
 -- =====================================================================
@@ -487,6 +488,6 @@ CREATE TABLE review (
         REFERENCES app_user (user_id),
     CONSTRAINT fk_review_subject FOREIGN KEY (subject_id)
         REFERENCES app_user (user_id),
-    CONSTRAINT ck_review_stars CHECK (stars BETWEEN 1 AND 5),
+    CONSTRAINT ck_review_stars CHECK (stars BETWEEN 1 AND 5 AND stars=ROUND(stars,0)),
     CONSTRAINT ck_review_not_self CHECK (author_id <> subject_id)
 );

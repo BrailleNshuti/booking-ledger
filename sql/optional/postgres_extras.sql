@@ -24,6 +24,9 @@ CREATE TRIGGER trg_payment_append_only BEFORE UPDATE OR DELETE ON payment
 CREATE TRIGGER trg_payout_append_only BEFORE UPDATE OR DELETE ON payout
     FOR EACH ROW EXECUTE FUNCTION bl_reject_change();
 
+CREATE TRIGGER trg_fee_schedule_append_only BEFORE UPDATE OR DELETE ON fee_schedule
+    FOR EACH ROW EXECUTE FUNCTION bl_reject_change();
+
 -- E2 (R14) Balanced events, checked at COMMIT: every event has at least
 --    two lines and its lines sum to zero. DEFERRABLE INITIALLY DEFERRED
 --    lets a transaction insert the header and lines in any order.
@@ -59,7 +62,8 @@ CREATE TABLE bl_charge_guard (
     CONSTRAINT uq_bl_guard_booking UNIQUE (booking_id),
     CONSTRAINT fk_bl_guard_payment FOREIGN KEY (charge_txn_id, booking_id, charge_cents)
         REFERENCES payment (txn_id, booking_id, amount_cents),
-    CONSTRAINT ck_bl_guard_total CHECK (charge_cents > 0 AND refunded_cents >= 0
+    CONSTRAINT ck_bl_guard_total CHECK (charge_cents BETWEEN 1 AND 2147483647 AND charge_cents=ROUND(charge_cents,0)
+        AND refunded_cents >= 0 AND refunded_cents=ROUND(refunded_cents,0)
         AND refunded_cents <= charge_cents)
 );
 

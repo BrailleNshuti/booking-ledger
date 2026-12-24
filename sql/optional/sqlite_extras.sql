@@ -63,6 +63,19 @@ BEGIN
     WHERE EXISTS (SELECT 1 FROM payout x WHERE x.bank_ref=NEW.bank_ref);
 END;
 
+-- Fee revisions are immutable in this optional profile, including REPLACE.
+CREATE TRIGGER trg_fee_schedule_no_update BEFORE UPDATE ON fee_schedule
+BEGIN SELECT RAISE(ABORT, 'append-only: UPDATE on fee_schedule is not allowed'); END;
+CREATE TRIGGER trg_fee_schedule_no_delete BEFORE DELETE ON fee_schedule
+BEGIN SELECT RAISE(ABORT, 'append-only: DELETE on fee_schedule is not allowed'); END;
+CREATE TRIGGER trg_fee_schedule_no_conflicting_insert BEFORE INSERT ON fee_schedule
+BEGIN
+    SELECT RAISE(ABORT, 'append-only: fee_schedule schedule_id already posted')
+    WHERE EXISTS (SELECT 1 FROM fee_schedule f WHERE f.schedule_id=NEW.schedule_id);
+    SELECT RAISE(ABORT, 'append-only: fee_schedule valid_from already posted')
+    WHERE EXISTS (SELECT 1 FROM fee_schedule f WHERE f.valid_from=NEW.valid_from);
+END;
+
 -- Internal transactional counter, maintained only by payment INSERT triggers.
 -- This is an optional implementation table, not a 25th business ER entity.
 -- It is initialized from the charge insert and updated atomically for each refund.
@@ -75,7 +88,8 @@ CREATE TABLE bl_charge_guard (
     CONSTRAINT uq_bl_guard_booking UNIQUE (booking_id),
     CONSTRAINT fk_bl_guard_payment FOREIGN KEY (charge_txn_id, booking_id, charge_cents)
         REFERENCES payment (txn_id, booking_id, amount_cents),
-    CONSTRAINT ck_bl_guard_total CHECK (charge_cents > 0 AND refunded_cents >= 0
+    CONSTRAINT ck_bl_guard_total CHECK (charge_cents BETWEEN 1 AND 2147483647 AND charge_cents=ROUND(charge_cents,0)
+        AND refunded_cents >= 0 AND refunded_cents=ROUND(refunded_cents,0)
         AND refunded_cents <= charge_cents)
 );
 

@@ -4,13 +4,13 @@
     python3 tools/run_tests.py postgres [--extras]
     python3 tools/run_tests.py mysql    [--extras] [--client "mysql -u root -p"]
     python3 tools/run_tests.py mariadb  [--extras] [--client "mariadb -u root"]
-    python3 tools/run_tests.py sqlite   [--extras] [--db booking_ledger.db]
+    python3 tools/run_tests.py sqlite   [--extras] [--db booking_ledger_test.db]
 
 Steps (the run stops with exit code 1 at the first failed step):
   1. drop and recreate the database
   2. load schema.sql, [optional extras], seed.sql, views.sql
   3. run tests.sql and tests_time_*.sql; every assertion must PASS
-  4. fingerprint all 24 tables (row count + SHA-256 of the ordered rows)
+  4. fingerprint all core tables (and optional guard if loaded; row count + SHA-256 of the ordered rows)
   5. run every negative test twice: setup alone must succeed, setup plus
      the "@fails" statement must fail with the named constraint
   6. fingerprint again; the data must be unchanged
@@ -21,6 +21,7 @@ Python's built-in sqlite3 module. --evidence FILE writes the transcript.
 import argparse
 import datetime
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -92,6 +93,37 @@ class CliEngine:
             raise RuntimeError(err)
         return [l.split("\t") for l in out.splitlines() if l.strip()]
 
+    def structured_rows(self, table, order):
+        # Only internal table/view names and SQL identifiers from schema metadata.
+        if not re.fullmatch(r"[a-z_][a-z0-9_]*", table):
+            raise ValueError("invalid table name")
+        if not re.fullmatch(r"[a-z0-9_, ]+", order):
+            raise ValueError("invalid row ordering")
+        scope = "table_schema='public'" if self.kind == "postgres" else "table_schema=DATABASE()"
+        columns = [r[0] for r in self.rows(
+            "SELECT column_name FROM information_schema.columns WHERE "+scope+
+            " AND table_name='"+table+"' ORDER BY ordinal_position;")]
+        if not columns or not all(re.fullmatch(r"[a-z_][a-z0-9_]*", c) for c in columns):
+            raise ValueError("missing or unsupported columns for "+table)
+        expr=[]
+        for c in columns:
+            if self.kind == "postgres":
+                expr.append("CASE WHEN "+c+" IS NULL THEN 'N' ELSE 'V'||encode(convert_to(CAST("+c+" AS text),'UTF8'),'hex') END")
+            else:
+                expr.append("CASE WHEN "+c+" IS NULL THEN 'N' ELSE CONCAT('V',HEX(CONVERT("+c+" USING utf8mb4))) END")
+        raw=self.rows("SELECT "+", ".join(expr)+" FROM "+table+" ORDER BY "+order+";")
+        result=[]
+        for row in raw:
+            if len(row)!=len(columns):
+                raise ValueError("structured row width mismatch for "+table)
+            decoded=[]
+            for field in row:
+                if field=="N":decoded.append(None)
+                elif field.startswith("V"):decoded.append(bytes.fromhex(field[1:]).decode("utf-8"))
+                else:raise ValueError("invalid encoded field")
+            result.append(decoded)
+        return result
+
     def recreate(self):
         if self.kind == "postgres":
             ok, _, err = self.script("DROP DATABASE IF EXISTS %s;\nCREATE DATABASE %s;\n" % (self.db, self.db),
@@ -148,6 +180,16 @@ class SqliteEngine:
         if not ok:
             raise RuntimeError(err)
         return [l.split("\t") for l in out.splitlines() if l.strip()]
+
+    def structured_rows(self, table, order):
+        # Native SQLite values: no CLI delimiters, loss of NULL, or JSON dependency.
+        if not re.fullmatch(r"[a-z_][a-z0-9_]*", table) or not re.fullmatch(r"[a-z0-9_, ]+", order):
+            raise ValueError("invalid table or ordering")
+        con=self._connect()
+        try:
+            return [list(row) for row in con.execute("SELECT * FROM "+table+" ORDER BY "+order)]
+        finally:
+            con.close()
 
     def fk_violations(self, setup, failing):
         """SQLite errors do not name the foreign key. Defer FK checks, run the
@@ -214,8 +256,14 @@ def fingerprint(eng, tables=TABLES):
     fp = {}
     for t in tables:
         order = "1, 2" if t in TWO_COLUMN else "1, 2, 3"
-        rows = eng.rows("SELECT * FROM %s ORDER BY %s;" % (t, order))
-        h = hashlib.sha256("\n".join("|".join(r) for r in rows).encode()).hexdigest()[:16]
+        rows = eng.structured_rows(t, order)
+        # Native row boundaries, strings, NULL and numeric values are preserved.
+        # Hash full SHA256; within-engine before/after, not a cross-engine digest.
+        def encode_other(value):
+            if isinstance(value, bytes):
+                return {"blob_hex":value.hex()}
+            raise TypeError("unsupported fingerprint value "+repr(type(value)))
+        h = hashlib.sha256(json.dumps(rows,ensure_ascii=False,separators=(",",":"),default=encode_other).encode("utf-8")).hexdigest()
         fp[t] = (len(rows), h)
     return fp
 
@@ -240,10 +288,10 @@ def main():
     a = ap.parse_args()
 
     if a.dbms == "sqlite":
-        eng = SqliteEngine(a.db or os.path.join(ROOT, "booking_ledger.db"))
+        eng = SqliteEngine(a.db or os.path.join(ROOT, "booking_ledger_test.db"))
     else:
         client = a.client or ("mariadb -u root" if a.dbms == "mariadb" else "mysql -u root")
-        eng = CliEngine(a.dbms, client, a.db or "booking_ledger")
+        eng = CliEngine(a.dbms, client, a.db or "booking_ledger_test")
     global FK_COLUMNS
     FK_COLUMNS = schema_foreign_keys()
     family = "mysql" if a.dbms in ("mysql", "mariadb") else a.dbms
@@ -281,8 +329,8 @@ def main():
     passed = sum(1 for r in results if r[6] == "PASS")
     failed = [r[0] for r in results if r[6] != "PASS"]
     say("assertions: %d   passed: %d   failed: %d" % (len(results), passed, len(failed)))
-    if failed or len(results) != 107:
-        failures.append("assertions " + ",".join(failed) + (" (expected 107)" if len(results) != 107 else ""))
+    if failed or len(results) != 111:
+        failures.append("assertions " + ",".join(failed) + (" (expected 111)" if len(results) != 111 else ""))
 
     # Optional operational guard must match charge records AND all direct refunds.
     checked_tables = TABLES + (["bl_charge_guard"] if a.extras else [])
@@ -299,12 +347,14 @@ def main():
     # 4 fingerprint
     before = fingerprint(eng, checked_tables)
     say("")
-    say("== Table fingerprints before negative tests (rows, sha256 prefix) ==")
+    say("== Table fingerprints before negative tests (rows, sha256) ==")
     for t in checked_tables:
         say("%-16s %6d  %s" % (t, before[t][0], before[t][1]))
 
     # 5 negative tests
     neg_files = ["tests_negative.sql"]
+    if a.dbms == "sqlite":
+        neg_files.append("tests_negative_sqlite.sql")
     if a.extras:
         neg_files.append("optional/tests_negative_extras_%s.sql" % family)
     blocks = []

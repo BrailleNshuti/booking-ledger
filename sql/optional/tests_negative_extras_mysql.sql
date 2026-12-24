@@ -45,3 +45,22 @@ VALUES (914, 1, 'TEST-nested-refund', 'refund', '2026-03-28 10:00:00', 'EUR');
 INSERT INTO payment (txn_id, booking_id, charge_txn_id, card_token, processor_ref, amount_cents, charge_amount_cents)
 VALUES (914, 1, 4, 'tok_synthetic_0020', 'pi_test_914', 100, 11200);
 ROLLBACK;
+
+-- @test X18 | R11 | fee_schedule | raise:append-only | a used fee revision cannot be changed
+BEGIN;
+-- @fails
+UPDATE fee_schedule SET guest_bps=1300 WHERE schedule_id=21;
+ROLLBACK;
+
+-- @test X19 | R11 | fee_schedule | raise:append-only | fee catalogue is append-only, even for an unused new revision
+BEGIN;
+INSERT INTO fee_schedule VALUES(999,'2027-01-01',1300,400);
+-- @fails
+DELETE FROM fee_schedule WHERE schedule_id=999;
+ROLLBACK;
+
+-- @test X20 | R11 | fee_schedule | raise:append-only | REPLACE cannot rewrite a revision
+BEGIN;
+-- @fails
+REPLACE INTO fee_schedule SELECT 21,valid_from,1300,300 FROM fee_schedule WHERE schedule_id=21;
+ROLLBACK;

@@ -99,14 +99,14 @@ INSERT INTO test_result SELECT 'T07', 'R4', 'listing 1 resolves to Germany at de
      WHERE l.listing_id = 1
      UNION ALL
      SELECT p.location_id, p.parent_id, p.name, u.depth + 1
-     FROM location p JOIN up u ON p.location_id = u.parent_id)
+     FROM location p JOIN up u ON p.location_id = u.parent_id WHERE u.depth < 3)
  SELECT MAX(depth) FROM up WHERE name = 'Germany' AND parent_id IS NULL);
 -- T08: every listing reaches exactly one country root.
 INSERT INTO test_result SELECT 'T08', 'R4', 'listings that reach a country root', '=', 24,
 (WITH RECURSIVE up (listing_id, location_id, parent_id, kind) AS (
      SELECT l.listing_id, c.location_id, c.parent_id, c.kind
      FROM listing l JOIN location c ON c.location_id = l.location_id
-     UNION ALL
+     UNION
      SELECT u.listing_id, p.location_id, p.parent_id, p.kind
      FROM location p JOIN up u ON p.location_id = u.parent_id)
  SELECT COUNT(DISTINCT listing_id) FROM up WHERE kind = 'country' AND parent_id IS NULL);
@@ -248,11 +248,12 @@ INSERT INTO test_result SELECT 'T33', 'R12', 'violations: payout without recorde
 FROM payout p JOIN booking b ON b.booking_id = p.booking_id WHERE b.arrival_at IS NULL;
 INSERT INTO test_result SELECT 'T34', 'R12', 'violations: payout <> host payable balance before payout', '=', 0, COUNT(*)
 FROM payout p JOIN ledger_txn pt ON pt.txn_id = p.txn_id
-WHERE p.amount_cents <> (SELECT -SUM(e.signed_cents) FROM ledger_entry e
+WHERE p.amount_cents <> COALESCE((SELECT -SUM(e.signed_cents) FROM ledger_entry e
                          JOIN ledger_txn t     ON t.txn_id = e.txn_id
                          JOIN ledger_account a ON a.account_id = e.account_id
-                         WHERE t.booking_id = p.booking_id AND t.posted_at < pt.posted_at
-                           AND a.account_kind = 'host_payable');
+                         WHERE t.booking_id = p.booking_id
+                           AND (t.posted_at < pt.posted_at OR (t.posted_at=pt.posted_at AND t.txn_id<pt.txn_id))
+                           AND a.account_kind = 'host_payable'),0);
 INSERT INTO test_result SELECT 'T35', 'R12', 'booking 1: payout (cents)', '=', 19400, amount_cents
 FROM payout WHERE booking_id = 1;
 
@@ -549,6 +550,45 @@ WHERE r.cumulative_cash<r.original_charge AND (
        <> r.guest_part
            +(CASE WHEN r.cumulative_nominal_host>r.original_host_fee THEN r.original_host_fee ELSE r.cumulative_nominal_host END)
            -(CASE WHEN r.cumulative_nominal_host-r.nominal_host>r.original_host_fee THEN r.original_host_fee ELSE r.cumulative_nominal_host-r.nominal_host END));
+
+-- R12/R14: precise payout shape. Detection, not a seal against later INSERT.
+INSERT INTO test_result SELECT 'T84', 'R12', 'violations: payout does not have exact cash and host payable lines', '=', 0, COUNT(*)
+FROM payout p JOIN booking b ON b.booking_id=p.booking_id JOIN listing l ON l.listing_id=b.listing_id
+WHERE (SELECT COUNT(*) FROM ledger_entry e WHERE e.txn_id=p.txn_id)<>2
+   OR (SELECT COUNT(*) FROM ledger_entry e JOIN ledger_account a ON a.account_id=e.account_id
+       WHERE e.txn_id=p.txn_id AND a.account_kind='platform_cash' AND e.signed_cents=-p.amount_cents)<>1
+   OR (SELECT COUNT(*) FROM ledger_entry e JOIN ledger_account a ON a.account_id=e.account_id
+       WHERE e.txn_id=p.txn_id AND a.account_kind='host_payable' AND a.host_id=l.host_id
+         AND e.signed_cents=p.amount_cents)<>1;
+
+-- R13: aggregate at event grain before checking chronological balances.
+INSERT INTO test_result SELECT 'T85', 'R13', 'violations: negative payable or receivable at an event boundary', '=', 0, COUNT(*)
+FROM (
+    SELECT t.booking_id,t.txn_id,
+           SUM(-SUM(CASE WHEN a.account_kind='host_payable' THEN e.signed_cents ELSE 0 END))
+               OVER (PARTITION BY t.booking_id ORDER BY t.posted_at,t.txn_id ROWS UNBOUNDED PRECEDING) AS payable,
+           SUM(SUM(CASE WHEN a.account_kind='host_receivable' THEN e.signed_cents ELSE 0 END))
+               OVER (PARTITION BY t.booking_id ORDER BY t.posted_at,t.txn_id ROWS UNBOUNDED PRECEDING) AS receivable
+    FROM ledger_txn t JOIN ledger_entry e ON e.txn_id=t.txn_id
+    JOIN ledger_account a ON a.account_id=e.account_id
+    GROUP BY t.booking_id,t.txn_id,t.posted_at
+) x WHERE x.payable<0 OR x.receivable<0;
+
+-- R8: plans are chosen per night; minimum stay refers to the WHOLE booking.
+INSERT INTO test_result SELECT 'T86', 'R8', 'violations: selected rate plan minimum exceeds the whole stay', '=', 0, COUNT(*)
+FROM booking b WHERE EXISTS (
+    SELECT 1 FROM booked_night n JOIN rate_plan p ON p.plan_id=n.plan_id
+    WHERE n.booking_id=b.booking_id AND p.min_nights>(SELECT COUNT(*) FROM booked_night x WHERE x.booking_id=b.booking_id));
+
+-- R8/R11: chronology is recorded business time, not wall-clock causality.
+INSERT INTO test_result SELECT 'T87', 'R11', 'violations: event or arrival precedes booking or required charge', '=', 0,
+    (SELECT COUNT(*) FROM ledger_txn t JOIN booking b ON b.booking_id=t.booking_id
+       WHERE t.posted_at<b.booked_at OR (t.kind<>'charge' AND NOT EXISTS (
+           SELECT 1 FROM payment p JOIN ledger_txn ct ON ct.txn_id=p.txn_id
+           WHERE p.booking_id=b.booking_id AND p.charge_txn_id IS NULL
+             AND (ct.posted_at<t.posted_at OR (ct.posted_at=t.posted_at AND ct.txn_id<t.txn_id)))))
+    +(SELECT COUNT(*) FROM booking b WHERE b.arrival_at IS NOT NULL AND (
+           b.arrival_at<b.booked_at OR SUBSTR(CAST(b.arrival_at AS CHAR(19)),1,10)<CAST(b.check_in AS CHAR(10))));
 
 -- ---------------------------------------------------------------------
 -- Report
